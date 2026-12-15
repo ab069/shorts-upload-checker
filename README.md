@@ -17,8 +17,24 @@ checker never modifies files, needs no account or API key, and does not upload.
    py .\shorts_check.py "C:\Videos\clip.mp4" "C:\Videos\clip.srt"
    ~~~
 
-   Add `--json` for machine-readable results. On macOS/Linux use
-   `python3 shorts_check.py ./clip.mp4 ./clip.srt`.
+   Add `--json` for machine-readable results. Add `--check-silence` to scan the
+   local audio stream with FFmpeg and flag caption cues that overlap silence. On
+   macOS/Linux use `python3 shorts_check.py ./clip.mp4 ./clip.srt`.
+
+## Optional silence check (`--check-silence`)
+
+Passing `--check-silence` runs FFmpeg `silencedetect` locally and flags any SRT
+caption cue that overlaps a silent interval by at least `--min-overlap` seconds
+(default `0.5s`, threshold `-35dB`, minimum silence `0.5s`):
+
+~~~powershell
+py .\shorts_check.py "C:\Videos\clip.mp4" "C:\Videos\clip.srt" --check-silence
+~~~
+
+Silent-caption findings are reported as **review warnings** (`status: "review"`
+in JSON) and preserve exit code `0` by default. Silence detection cannot
+distinguish deliberate pauses or detect missing narration under background
+music; always listen to flagged timestamps before publishing.
 
 ## What passes
 

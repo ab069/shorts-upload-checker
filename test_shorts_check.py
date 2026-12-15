@@ -1,3 +1,4 @@
+from decimal import Decimal
 from pathlib import Path
 import shutil
 import subprocess
@@ -6,7 +7,7 @@ import tempfile
 import unittest
 import json
 
-from shorts_check import cue_times, evaluate
+from shorts_check import cue_times, evaluate, find_silent_cues, parse_silence_intervals
 
 HERE = Path(__file__).resolve().parent
 GOOD = "1\n00:00:00,100 --> 00:00:00,900\nExample\n"
@@ -37,6 +38,34 @@ class UnitTests(unittest.TestCase):
     def test_missing_number_or_text_rejected(self):
         with self.assertRaisesRegex(ValueError, "needs a cue number"):
             cue_times("00:00:00,100 --> 00:00:00,900\nExample\n")
+
+    def test_parse_silence_intervals_and_trailing_silence(self):
+        log = (
+            "[silencedetect @ 0x1] silence_start: 1.25\n"
+            "[silencedetect @ 0x1] silence_end: 2.50 | silence_duration: 1.25\n"
+            "[silencedetect @ 0x1] silence_start: 4.00\n"
+        )
+        intervals = parse_silence_intervals(log, duration=Decimal("5.0"))
+        self.assertEqual(intervals, [
+            (Decimal("1.25"), Decimal("2.50")),
+            (Decimal("4.00"), Decimal("5.0")),
+        ])
+
+    def test_find_silent_cues_ignores_brief_gap_and_flags_overlap(self):
+        srt = (
+            "1\n00:00:00,500 --> 00:00:02,000\nClean line\n\n"
+            "2\n00:00:02,500 --> 00:00:05,000\nMuted punchline\n"
+        )
+        cues = cue_times(srt)
+        intervals = [
+            (Decimal("0.50"), Decimal("0.70")),  # 0.2s brief pause -> ignored
+            (Decimal("3.00"), Decimal("4.80")),  # 1.8s overlap -> flagged
+        ]
+        warnings = find_silent_cues(cues, intervals, min_overlap=Decimal("0.5"))
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0]["code"], "caption_overlaps_silence")
+        self.assertEqual(warnings[0]["cue"], "2")
+        self.assertEqual(warnings[0]["overlap_seconds"], 1.8)
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),
@@ -86,6 +115,84 @@ class CLITests(unittest.TestCase):
 
     def test_bad_captions_exit_two(self):
         result = self.check_cli("portrait with audio.mp4", "bad.srt", 2)
+        self.assertEqual(result["status"], "error")
+
+    def test_check_silence_flags_muted_cue_and_preserves_exit_zero(self):
+        muted_clip = self.path / "muted_cue.mp4"
+        subprocess.run([
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "color=s=90x160:r=25:d=4",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+            "-af", "volume=enable='between(t,1.5,3.5)':volume=0",
+            "-c:v", "mpeg4", "-c:a", "aac", "-shortest", str(muted_clip),
+        ], check=True, capture_output=True, timeout=30)
+        srt = self.path / "two_cues.srt"
+        srt.write_text(
+            "1\n00:00:00,200 --> 00:00:01,200\nAudible hook\n\n"
+            "2\n00:00:01,500 --> 00:00:03,500\nMuted punchline\n",
+            encoding="utf-8",
+        )
+        # Default mode remains backward compatible (no silence_intervals / warnings keys)
+        default_out = subprocess.run(
+            [sys.executable, str(HERE / "shorts_check.py"), str(muted_clip), str(srt), "--json"],
+            capture_output=True, text=True, timeout=35,
+        )
+        self.assertEqual(default_out.returncode, 0, default_out.stderr)
+        default_json = json.loads(default_out.stdout)
+        self.assertEqual(default_json["status"], "pass")
+        self.assertNotIn("warnings", default_json)
+
+        # Opt-in --check-silence flags Cue 2 as a review warning while keeping exit code 0
+        out = subprocess.run(
+            [sys.executable, str(HERE / "shorts_check.py"), str(muted_clip), str(srt),
+             "--check-silence", "--json"],
+            capture_output=True, text=True, timeout=35,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        result = json.loads(out.stdout)
+        self.assertEqual(result["status"], "review")
+        self.assertEqual([w["cue"] for w in result["warnings"]], ["2"])
+        self.assertGreaterEqual(result["warnings"][0]["overlap_seconds"], 1.5)
+
+    def test_check_silence_completely_silent_track(self):
+        silent_track = self.path / "completely_silent.mp4"
+        subprocess.run([
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "color=s=90x160:r=25:d=2",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+            "-t", "2", "-c:v", "mpeg4", "-c:a", "aac", str(silent_track),
+        ], check=True, capture_output=True, timeout=30)
+        out = subprocess.run(
+            [sys.executable, str(HERE / "shorts_check.py"), str(silent_track),
+             str(self.path / "good.srt"), "--check-silence", "--json"],
+            capture_output=True, text=True, timeout=35,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        result = json.loads(out.stdout)
+        self.assertEqual(result["status"], "review")
+        self.assertEqual([w["cue"] for w in result["warnings"]], ["1"])
+
+    def test_check_silence_missing_ffmpeg_exits_two(self):
+        out = subprocess.run(
+            [sys.executable, str(HERE / "shorts_check.py"),
+             str(self.path / "portrait with audio.mp4"), str(self.path / "good.srt"),
+             "--check-silence", "--ffmpeg", "nonexistent-ffmpeg-binary-xyz", "--json"],
+            capture_output=True, text=True, timeout=35,
+        )
+        self.assertEqual(out.returncode, 2, out.stderr)
+        result = json.loads(out.stdout)
+        self.assertEqual(result["status"], "error")
+        self.assertIn("ffmpeg was not found", result["message"])
+
+    def test_check_silence_invalid_threshold_exits_two(self):
+        out = subprocess.run(
+            [sys.executable, str(HERE / "shorts_check.py"),
+             str(self.path / "portrait with audio.mp4"), str(self.path / "good.srt"),
+             "--check-silence", "--silence-db", "not-a-number", "--json"],
+            capture_output=True, text=True, timeout=35,
+        )
+        self.assertEqual(out.returncode, 2, out.stderr)
+        result = json.loads(out.stdout)
         self.assertEqual(result["status"], "error")
 
 
