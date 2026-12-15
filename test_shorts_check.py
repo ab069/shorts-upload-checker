@@ -7,7 +7,10 @@ import tempfile
 import unittest
 import json
 
-from shorts_check import cue_times, evaluate, find_silent_cues, parse_silence_intervals
+from shorts_check import (
+    cue_texts, cue_times, evaluate, find_silent_cues,
+    parse_silence_intervals, render_html_report,
+)
 
 HERE = Path(__file__).resolve().parent
 GOOD = "1\n00:00:00,100 --> 00:00:00,900\nExample\n"
@@ -66,6 +69,26 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(warnings[0]["code"], "caption_overlaps_silence")
         self.assertEqual(warnings[0]["cue"], "2")
         self.assertEqual(warnings[0]["overlap_seconds"], 1.8)
+
+    def test_render_html_report_redacts_captions_by_default_and_escapes_html(self):
+        srt = "1\n00:00:00,500 --> 00:00:02,000\n<script>alert(1)</script> punchline\n"
+        cues = cue_times(srt)
+        report = {
+            "status": "review",
+            "duration_seconds": 3.0,
+            "display_aspect": 0.5625,
+            "cues": 1,
+            "issues": [],
+            "silence_intervals": [{"start": 0.5, "end": 2.0, "duration": 1.5}],
+            "warnings": find_silent_cues(cues, [(Decimal("0.5"), Decimal("2.0"))]),
+        }
+        redacted = render_html_report(report, cues)
+        self.assertNotIn("punchline", redacted)
+        self.assertIn('data-seek="0.500"', redacted)
+
+        with_caps = render_html_report(report, cues, caption_map=cue_texts(srt))
+        self.assertNotIn("<script>alert(1)</script>", with_caps)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", with_caps)
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),
@@ -194,6 +217,23 @@ class CLITests(unittest.TestCase):
         self.assertEqual(out.returncode, 2, out.stderr)
         result = json.loads(out.stdout)
         self.assertEqual(result["status"], "error")
+
+    def test_report_writes_offline_html_without_leaking_paths(self):
+        report_file = self.path / "sub" / "review.html"
+        out = subprocess.run(
+            [sys.executable, str(HERE / "shorts_check.py"),
+             str(self.path / "portrait with audio.mp4"), str(self.path / "good.srt"),
+             "--check-silence", "--report", str(report_file)],
+            capture_output=True, text=True, timeout=35,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
+        self.assertTrue(report_file.is_file())
+        content = report_file.read_text(encoding="utf-8")
+        self.assertIn("Shorts Upload Checker", content)
+        self.assertNotIn(str(self.path), content)
+        self.assertNotIn("portrait with audio.mp4", content)
+        self.assertNotIn("http://", content)
+        self.assertNotIn("https://", content)
 
 
 if __name__ == "__main__":
