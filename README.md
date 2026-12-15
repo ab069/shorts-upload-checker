@@ -36,6 +36,26 @@ in JSON) and preserve exit code `0` by default. Silence detection cannot
 distinguish deliberate pauses or detect missing narration under background
 music; always listen to flagged timestamps before publishing.
 
+## Local clickable review report (`--report`)
+
+Generate a self-contained, offline HTML report with a visual timeline and
+clickable timestamps:
+
+~~~powershell
+py .\shorts_check.py "C:\Videos\clip.mp4" "C:\Videos\clip.srt" --check-silence --report review.html
+~~~
+
+Open `review.html` in any browser and use the local file picker to load your
+MP4—nothing is uploaded, no personal file paths are embedded, and caption text
+is omitted by default (pass `--include-captions` to include HTML-escaped
+caption text locally).
+
+## Agent Skill (`SKILL.md`)
+
+This repository includes [`SKILL.md`](./SKILL.md) so coding agents can run the
+checker, explain the first silent-caption warning, and recheck a separate
+corrected copy without modifying source media.
+
 ## What passes
 
 - The file has an audio stream. This does not mean the stream is audible or

@@ -1,6 +1,7 @@
 """Read-only preflight for a local MP4 and its SRT caption file."""
 import argparse
 from decimal import Decimal, InvalidOperation
+import html
 import json
 from pathlib import Path
 import re
@@ -190,6 +191,180 @@ def detect_silence(exe, path, duration, silence_db=DEFAULT_SILENCE_DB,
     return parse_silence_intervals(result.stderr, duration=duration)
 
 
+def cue_texts(content):
+    """Return a dict mapping cue number to its raw text lines."""
+    texts = {}
+    blocks = re.split(r"\n[ \t]*\n", content.strip())
+    for block in blocks:
+        lines = block.strip().splitlines()
+        if len(lines) >= 3 and lines[0].strip().isascii() and lines[0].strip().isdigit():
+            texts[lines[0].strip()] = " ".join(line.strip() for line in lines[2:])
+    return texts
+
+
+def render_html_report(report, cues, caption_map=None):
+    """Render a self-contained, offline HTML review report with clickable timestamps.
+
+    Personal file paths and footage are never embedded. Caption text is omitted
+    unless caption_map is explicitly provided, and all text is HTML-escaped.
+    """
+    status = report.get("status", "pass")
+    duration = float(report.get("duration_seconds") or 0.0)
+    safe_duration = duration if duration > 0 else 1.0
+    issues = report.get("issues") or []
+    warnings = report.get("warnings") or []
+    silences = report.get("silence_intervals") or []
+    badge_colors = {"pass": "#16a34a", "review": "#d97706", "fail": "#dc2626"}
+    badge_bg = badge_colors.get(status, "#475569")
+
+    silence_bars = []
+    for seg in silences:
+        left = max(0.0, min(100.0, (float(seg["start"]) / safe_duration) * 100.0))
+        width = max(0.8, min(100.0 - left, (float(seg["duration"]) / safe_duration) * 100.0))
+        label = html.escape(f"Silence {seg['start']:.2f}s–{seg['end']:.2f}s", quote=True)
+        silence_bars.append(
+            f'<button class="seg seg-silence" style="left:{left:.2f}%;width:{width:.2f}%" '
+            f'data-seek="{seg["start"]:.3f}" title="{label}" aria-label="{label}"></button>'
+        )
+
+    cue_bars = []
+    flagged_cues = {w["cue"] for w in warnings}
+    for number, start, end in cues:
+        s_val, e_val = float(start), float(end)
+        left = max(0.0, min(100.0, (s_val / safe_duration) * 100.0))
+        width = max(0.8, min(100.0 - left, ((e_val - s_val) / safe_duration) * 100.0))
+        cls = "seg seg-warn" if number in flagged_cues else "seg seg-cue"
+        label = html.escape(f"Cue {number}: {s_val:.2f}s–{e_val:.2f}s", quote=True)
+        cue_bars.append(
+            f'<button class="{cls}" style="left:{left:.2f}%;width:{width:.2f}%" '
+            f'data-seek="{s_val:.3f}" title="{label}" aria-label="{label}"></button>'
+        )
+
+    issue_items = "".join(
+        f'<li class="item item-fail">{html.escape(item["message"])}</li>'
+        for item in issues
+    ) or '<li class="muted">No hard preflight errors.</li>'
+
+    warning_items = []
+    for w in warnings:
+        seek = float(w["silence_start"])
+        cap_html = ""
+        if caption_map and w["cue"] in caption_map:
+            cap_html = f'<div class="cap-text">“{html.escape(caption_map[w["cue"]])}”</div>'
+        warning_items.append(
+            f'<li class="item item-warn">'
+            f'<div class="item-row"><span>{html.escape(w["message"])}</span>'
+            f'<button class="jump" data-seek="{seek:.3f}">Jump to {seek:.2f}s</button></div>'
+            f'{cap_html}</li>'
+        )
+    warning_html = "".join(warning_items) or '<li class="muted">No silence-overlap warnings.</li>'
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorts Upload Checker · Local Review Report</title>
+<style>
+  :root {{ color-scheme: dark; --bg:#0f172a; --card:#1e293b; --text:#f8fafc; --muted:#94a3b8; --border:#334155; }}
+  body {{ margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }}
+  main {{ max-width:860px; margin:2rem auto; padding:0 1rem 3rem; }}
+  header {{ display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; margin-bottom:1.5rem; }}
+  .badge {{ background:{badge_bg}; color:#fff; font-weight:700; padding:.3rem .8rem; border-radius:999px; text-transform:uppercase; font-size:.85rem; letter-spacing:.05em; }}
+  .card {{ background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.25rem; margin-bottom:1.25rem; }}
+  .meta {{ display:flex; gap:1.5rem; flex-wrap:wrap; color:var(--muted); font-size:.92rem; }}
+  .timeline {{ position:relative; height:36px; background:#0b1220; border:1px solid var(--border); border-radius:8px; margin:.75rem 0; overflow:hidden; }}
+  .seg {{ position:absolute; border:0; padding:0; cursor:pointer; border-radius:3px; }}
+  .seg-cue {{ top:4px; height:12px; background:#38bdf8; opacity:.65; }}
+  .seg-warn {{ top:4px; height:12px; background:#f59e0b; }}
+  .seg-silence {{ bottom:4px; height:12px; background:#ef4444; opacity:.85; }}
+  ul {{ list-style:none; padding:0; margin:.5rem 0 0; display:flex; flex-direction:column; gap:.6rem; }}
+  .item {{ padding:.75rem .9rem; border-radius:8px; border:1px solid var(--border); background:#0b1220; }}
+  .item-fail {{ border-left:4px solid #dc2626; }}
+  .item-warn {{ border-left:4px solid #f59e0b; }}
+  .item-row {{ display:flex; justify-content:space-between; align-items:center; gap:.75rem; flex-wrap:wrap; }}
+  .jump {{ background:#2563eb; color:#fff; border:0; border-radius:6px; padding:.35rem .7rem; font-size:.85rem; cursor:pointer; font-weight:600; }}
+  .jump:hover {{ background:#1d4ed8; }}
+  .cap-text {{ margin-top:.4rem; color:var(--muted); font-size:.9rem; }}
+  .muted {{ color:var(--muted); font-size:.92rem; }}
+  video {{ width:100%; max-height:420px; background:#000; border-radius:8px; margin-top:.75rem; display:none; }}
+  .picker {{ display:flex; align-items:center; gap:.75rem; flex-wrap:wrap; }}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1 style="margin:0;font-size:1.35rem;">Shorts Upload Checker · Review Report</h1>
+      <div class="meta">
+        <span>Duration: {duration:.2f}s</span>
+        <span>Display aspect: {float(report.get("display_aspect") or 0):.4f}:1</span>
+        <span>Captions: {int(report.get("cues") or 0)} cue(s)</span>
+      </div>
+    </div>
+    <span class="badge">{html.escape(status)}</span>
+  </header>
+
+  <section class="card">
+    <h2 style="margin:0 0 .5rem;font-size:1.05rem;">Local Preview (Optional · Stays on Your Device)</h2>
+    <div class="picker">
+      <input type="file" id="clipPicker" accept="video/mp4">
+      <span id="playerStatus" class="muted">Select your local MP4 to jump directly to flagged timestamps.</span>
+    </div>
+    <video id="preview" controls playsinline></video>
+  </section>
+
+  <section class="card">
+    <h2 style="margin:0 0 .25rem;font-size:1.05rem;">Timeline (0.00s – {duration:.2f}s)</h2>
+    <div class="muted">Top row: captions (blue = ok, amber = overlaps silence). Bottom row: detected silence (red). Click any block to seek.</div>
+    <div class="timeline">{"".join(cue_bars)}{"".join(silence_bars)}</div>
+  </section>
+
+  <section class="card">
+    <h2 style="margin:0 0 .25rem;font-size:1.05rem;">Review Warnings</h2>
+    <ul>{warning_html}</ul>
+    <p class="muted" style="margin:.75rem 0 0;">Note: silence detection cannot judge deliberate pauses or detect missing narration under background music. Always listen before uploading.</p>
+  </section>
+
+  <section class="card">
+    <h2 style="margin:0 0 .25rem;font-size:1.05rem;">Preflight Issues</h2>
+    <ul>{issue_items}</ul>
+  </section>
+</main>
+<script>
+(() => {{
+  const picker = document.getElementById("clipPicker");
+  const video = document.getElementById("preview");
+  const statusEl = document.getElementById("playerStatus");
+  let activeUrl = null;
+  picker.addEventListener("change", () => {{
+    const file = picker.files && picker.files[0];
+    if (!file) return;
+    if (activeUrl) URL.revokeObjectURL(activeUrl);
+    activeUrl = URL.createObjectURL(file);
+    video.src = activeUrl;
+    video.style.display = "block";
+    statusEl.textContent = "Loaded locally. Click any timestamp button to jump.";
+  }});
+  document.addEventListener("click", (ev) => {{
+    const btn = ev.target.closest("[data-seek]");
+    if (!btn) return;
+    const t = parseFloat(btn.getAttribute("data-seek"));
+    if (!Number.isFinite(t)) return;
+    if (!video.src) {{
+      statusEl.textContent = "Load your local MP4 above first to jump to " + t.toFixed(2) + "s.";
+      return;
+    }}
+    video.currentTime = t;
+    video.play().catch(() => {{}});
+  }});
+}})();
+</script>
+</body>
+</html>
+"""
+
+
 def probe(exe, path):
     try:
         result = subprocess.run(
@@ -221,6 +396,10 @@ def main(argv=None):
                    help="minimum silence duration in seconds for FFmpeg (default: 0.5)")
     p.add_argument("--min-overlap", default=str(DEFAULT_MIN_OVERLAP),
                    help="minimum caption/silence overlap in seconds to warn (default: 0.5)")
+    p.add_argument("--report", type=Path, default=None,
+                   help="write a self-contained local HTML review report to this path")
+    p.add_argument("--include-captions", action="store_true",
+                   help="include HTML-escaped caption text inside the --report HTML (redacted by default)")
     args = p.parse_args(argv)
     try:
         video = args.video.resolve(strict=True)
@@ -240,7 +419,8 @@ def main(argv=None):
             if min_overlap is None or min_overlap <= 0:
                 raise ValueError("--min-overlap must be a finite number > 0.")
         metadata = probe(args.ffprobe, video)
-        cues = cue_times(srt.read_text(encoding="utf-8-sig"))
+        srt_text = srt.read_text(encoding="utf-8-sig")
+        cues = cue_times(srt_text)
         report = evaluate(metadata, cues)
         if args.check_silence:
             has_audio = not any(i["code"] == "missing_audio" for i in report["issues"])
@@ -261,6 +441,11 @@ def main(argv=None):
             report["warnings"] = warnings
             if not report["issues"] and warnings:
                 report["status"] = "review"
+        if args.report is not None:
+            cap_map = cue_texts(srt_text) if args.include_captions else None
+            html_doc = render_html_report(report, cues, caption_map=cap_map)
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+            args.report.write_text(html_doc, encoding="utf-8")
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         problem = str(error)
         if isinstance(error, FileNotFoundError) and error.filename == args.ffprobe:
