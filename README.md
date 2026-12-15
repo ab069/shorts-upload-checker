@@ -1,25 +1,29 @@
-# Shorts Upload Checker (v0)
+# Shorts Upload Checker
 
-Check a local MP4 and its SRT before manually uploading a Short or Reel. The
-checker never modifies files, needs no account or API key, and does not upload.
+> Your video has an audio track. Why is the punchline silent? Drop in an MP4 and its `.srt` captions—find the exact second to review before publishing.
 
-## Windows quickstart
+Local, read-only FFmpeg preflight for vertical 9:16 MP4 Shorts/Reels and their
+UTF-8 `.srt` caption files. Never modifies media, needs no account or API key,
+and never uploads anything.
 
-1. Install Python 3 (3.10 or later recommended) and FFmpeg from
-   [its download page](https://ffmpeg.org/download.html). Make sure the FFmpeg
-   build contains **ffprobe.exe** and its bin folder is on PATH. In PowerShell,
-   check `py --version` and `ffprobe -version`. If ffprobe is not on PATH,
-   pass `--ffprobe "C:\path\to\ffprobe.exe"` to the checker instead.
-2. Extract the ZIP and open PowerShell in the extracted folder.
-3. Run:
+## Quickstart
 
-   ~~~powershell
-   py .\shorts_check.py "C:\Videos\clip.mp4" "C:\Videos\clip.srt"
-   ~~~
+Install Python 3.10+ and FFmpeg (with `ffmpeg` and `ffprobe` on `PATH`).
 
-   Add `--json` for machine-readable results. Add `--check-silence` to scan the
-   local audio stream with FFmpeg and flag caption cues that overlap silence. On
-   macOS/Linux use `python3 shorts_check.py ./clip.mp4 ./clip.srt`.
+**Option A — Run directly from GitHub (`uvx` or `pipx`):**
+
+~~~powershell
+uvx --from git+https://github.com/ab069/shorts-upload-checker shorts-upload-checker clip.mp4 clip.srt --check-silence --report review.html
+~~~
+
+**Option B — Run locally from a clone:**
+
+~~~powershell
+py .\shorts_check.py "C:\Videos\clip.mp4" "C:\Videos\clip.srt" --check-silence --report review.html
+~~~
+
+Add `--json` for machine-readable results. On macOS/Linux use `python3 shorts_check.py ./clip.mp4 ./clip.srt`.
+If `ffprobe` or `ffmpeg` is not on `PATH`, pass `--ffprobe` / `--ffmpeg`.
 
 ## Optional silence check (`--check-silence`)
 
@@ -71,6 +75,17 @@ platform eligibility. Preview the video yourself before uploading.
 
 Exit codes: **0** passed; **1** completed and found issues;
 **2** bad input, unavailable metadata, or ffprobe failure.
+
+## Edge cases & known limitations
+
+| Scenario | Behavior with `--check-silence` | Notes |
+|---|---|---|
+| Muted voiceover line (≥ 0.5s) | `REVIEW` warning (`caption_overlaps_silence`) | Reports exact cue, timestamp, and overlap |
+| Completely silent audio track | `REVIEW` warning on all overlapping cues | Distinguished from `missing_audio` |
+| Brief intentional pause (< 0.5s) | `PASS` (ignored) | Configurable via `--min-silence` / `--min-overlap` |
+| Partial overlap / cue near end | `REVIEW` warning when overlap ≥ `--min-overlap` | Trailing silence closed at video duration |
+| Background music under missing speech | **Not detected** (`PASS`) | Continuous music above `--silence-db` masks absent speech |
+| Multiple audio streams | Scans primary default audio stream | Secondary tracks are not scanned separately |
 
 ## Tests
 

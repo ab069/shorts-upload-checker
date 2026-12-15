@@ -235,6 +235,90 @@ class CLITests(unittest.TestCase):
         self.assertNotIn("http://", content)
         self.assertNotIn("https://", content)
 
+    def test_check_silence_ignores_brief_intentional_pause(self):
+        clip = self.path / "brief_pause.mp4"
+        subprocess.run([
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "color=s=90x160:r=25:d=3",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+            "-af", "volume=enable='between(t,1.2,1.4)':volume=0",
+            "-c:v", "mpeg4", "-c:a", "aac", "-shortest", str(clip),
+        ], check=True, capture_output=True, timeout=30)
+        srt = self.path / "pause.srt"
+        srt.write_text("1\n00:00:00,500 --> 00:00:02,500\nDeliberate beat\n", encoding="utf-8")
+        out = subprocess.run(
+            [sys.executable, str(HERE / "shorts_check.py"), str(clip), str(srt),
+             "--check-silence", "--json"],
+            capture_output=True, text=True, timeout=35,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        result = json.loads(out.stdout)
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(result["warnings"], [])
+
+    def test_check_silence_partial_overlap_and_cue_near_end(self):
+        clip = self.path / "trailing_mute.mp4"
+        subprocess.run([
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "color=s=90x160:r=25:d=3",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+            "-af", "volume=enable='gte(t,2.0)':volume=0",
+            "-c:v", "mpeg4", "-c:a", "aac", "-shortest", str(clip),
+        ], check=True, capture_output=True, timeout=30)
+        srt = self.path / "near_end.srt"
+        srt.write_text("1\n00:00:01,500 --> 00:00:02,950\nTrailing line\n", encoding="utf-8")
+        out = subprocess.run(
+            [sys.executable, str(HERE / "shorts_check.py"), str(clip), str(srt),
+             "--check-silence", "--json"],
+            capture_output=True, text=True, timeout=35,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        result = json.loads(out.stdout)
+        self.assertEqual(result["status"], "review")
+        self.assertEqual([w["cue"] for w in result["warnings"]], ["1"])
+        self.assertGreaterEqual(result["warnings"][0]["overlap_seconds"], 0.8)
+
+    def test_check_silence_background_music_masks_missing_speech(self):
+        clip = self.path / "music_bed.mp4"
+        subprocess.run([
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "color=s=90x160:r=25:d=3",
+            "-f", "lavfi", "-i", "sine=frequency=220:duration=3",
+            "-af", "volume=-6dB",
+            "-c:v", "mpeg4", "-c:a", "aac", "-shortest", str(clip),
+        ], check=True, capture_output=True, timeout=30)
+        srt = self.path / "music.srt"
+        srt.write_text("1\n00:00:00,500 --> 00:00:02,500\nSpeech missing over music\n", encoding="utf-8")
+        out = subprocess.run(
+            [sys.executable, str(HERE / "shorts_check.py"), str(clip), str(srt),
+             "--check-silence", "--json"],
+            capture_output=True, text=True, timeout=35,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        result = json.loads(out.stdout)
+        # Known limitation: continuous music above -35 dB is not silence.
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(result["warnings"], [])
+
+    def test_check_silence_dual_audio_streams_supported(self):
+        clip = self.path / "dual_audio.mp4"
+        subprocess.run([
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "color=s=90x160:r=25:d=2",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+            "-map", "0:v", "-map", "1:a", "-map", "2:a",
+            "-t", "2", "-c:v", "mpeg4", "-c:a", "aac", str(clip),
+        ], check=True, capture_output=True, timeout=30)
+        out = subprocess.run(
+            [sys.executable, str(HERE / "shorts_check.py"), str(clip),
+             str(self.path / "good.srt"), "--check-silence", "--json"],
+            capture_output=True, text=True, timeout=35,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        result = json.loads(out.stdout)
+        self.assertEqual(result["status"], "pass")
+
 
 if __name__ == "__main__":
     unittest.main()
