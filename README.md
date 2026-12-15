@@ -2,6 +2,8 @@
 
 > Your video has an audio track. Why is the punchline silent? Drop in an MP4 and its `.srt` captions—find the exact second to review before publishing.
 
+![Shorts Upload Checker 12-second demo](docs/demo.gif)
+
 Local, read-only FFmpeg preflight for vertical 9:16 MP4 Shorts/Reels and their
 UTF-8 `.srt` caption files. Never modifies media, needs no account or API key,
 and never uploads anything.
