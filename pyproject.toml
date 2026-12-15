@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "shorts-upload-checker"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local FFmpeg preflight for vertical 9:16 MP4 Shorts/Reels and SRT captions: catch missing audio, aspect errors, and captions over silence."
 readme = "README.md"
 license = { text = "MIT" }
