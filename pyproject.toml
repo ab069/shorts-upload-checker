@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shorts-upload-checker"
+version = "0.1.0"
+description = "Local FFmpeg preflight for vertical 9:16 MP4 Shorts/Reels and SRT captions: catch missing audio, aspect errors, and captions over silence."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+keywords = ["ffmpeg", "srt", "youtube-shorts", "reels", "captions", "video", "preflight", "agent-skill"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Video",
+]
+
+[project.urls]
+Homepage = "https://github.com/ab069/shorts-upload-checker"
+Repository = "https://github.com/ab069/shorts-upload-checker"
+Issues = "https://github.com/ab069/shorts-upload-checker/issues"
+
+[project.scripts]
+shorts-upload-checker = "shorts_check:main"
+
+[tool.setuptools]
+py-modules = ["shorts_check"]
