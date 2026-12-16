@@ -1,0 +1,46 @@
+# Example GitHub Actions workflow: preflight a rendered Short + SRT before upload.
+# Copy this file to `.github/workflows/shorts-preflight.yml` in your video repo.
+name: Shorts Preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_path:
+        description: "Path to rendered 9:16 MP4"
+        required: true
+        default: "out/short.mp4"
+      srt_path:
+        description: "Path to UTF-8 SRT captions"
+        required: true
+        default: "out/short.srt"
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install shorts-upload-checker
+        run: pip install "git+https://github.com/ab069/shorts-upload-checker.git@v0.2.0"
+
+      - name: Run preflight and generate offline review timeline
+        run: |
+          shorts-upload-checker "${{ inputs.video_path }}" "${{ inputs.srt_path }}" \
+            --check-silence \
+            --report review.html
+
+      - name: Upload offline review report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shorts-review-report
+          path: review.html
+          if-no-files-found: ignore

@@ -56,11 +56,15 @@ MP4—nothing is uploaded, no personal file paths are embedded, and caption text
 is omitted by default (pass `--include-captions` to include HTML-escaped
 caption text locally).
 
-## Agent Skill (`SKILL.md`)
+## Agent Skill (`SKILL.md`) & CI Recipes
 
-This repository includes [`SKILL.md`](./SKILL.md) so coding agents can run the
-checker, explain the first silent-caption warning, and recheck a separate
-corrected copy without modifying source media.
+- **Agent Skill:** [`SKILL.md`](./SKILL.md) lets coding agents run the checker,
+  explain the first silent-caption warning, and recheck a separate corrected
+  copy without modifying source media.
+- **Post-render & CI recipes:** See
+  [`examples/post-render-recipes.md`](./examples/post-render-recipes.md)
+  (HyperFrames, Remotion, PowerShell) and
+  [`examples/github-actions-preflight.yml`](./examples/github-actions-preflight.yml).
 
 ## What passes
 
